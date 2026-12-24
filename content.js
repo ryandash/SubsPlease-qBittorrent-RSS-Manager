@@ -553,9 +553,12 @@
         url: settings.url,
       };
 
+      // This page is already initializing its RSS widget. Do not trigger a
+      // second REFRESH_RULES request while the initial cleanup is running.
       const connection = await app.sendRuntimeMessage({
         type: "TEST_CONNECTION",
         settings: connectionSettings,
+        refreshTabs: false,
       });
 
       if (!connection?.ok) {
