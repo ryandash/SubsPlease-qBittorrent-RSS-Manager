@@ -131,7 +131,16 @@ export class QbittorrentClient {
 
   async getRules() {
     const rules = await (await this.request("/api/v2/rss/rules")).json();
-    return rules && typeof rules === "object" ? rules : {};
+    const normalizedRules = rules && typeof rules === "object" ? rules : {};
+    console.debug("[SubsPlease RSS Debug] qBittorrent RSS rules response", {
+      count: Object.keys(normalizedRules).length,
+      rules: Object.entries(normalizedRules).map(([name, value]) => {
+        let parsed = value;
+        if (typeof parsed === "string") { try { parsed = JSON.parse(parsed); } catch {} }
+        return { name, affectedFeeds: parsed?.affectedFeeds, rule: parsed };
+      }),
+    });
+    return normalizedRules;
   }
 
   async getRuleNames() {
@@ -145,10 +154,20 @@ export class QbittorrentClient {
       "/api/v2/rss/feeds",
     ]) {
       try {
-        const feeds = feedEntries(await (await this.request(path)).json());
+        const payload = await (await this.request(path)).json();
+        const feeds = feedEntries(payload);
+        console.debug("[SubsPlease RSS Debug] qBittorrent feed endpoint", {
+          endpoint: path,
+          topLevelKeys: payload && typeof payload === "object" ? Object.keys(payload) : [],
+          extractedFeeds: feeds,
+          extractedCount: feeds.length,
+        });
         if (feeds.length) return feeds;
-      } catch {}
+      } catch (error) {
+        console.warn("[SubsPlease RSS Debug] Feed endpoint failed", { endpoint: path, error: error?.message || String(error) });
+      }
     }
+    console.warn("[SubsPlease RSS Debug] No feeds could be extracted from any qBittorrent RSS endpoint.");
     return [];
   }
 
