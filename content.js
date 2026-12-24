@@ -115,6 +115,272 @@
         ),
       ];
 
+      if (!matchingFeeds.length) {
+        matchingFeeds.push("Uncategorized");
+      }
+
+      for (const feed of matchingFeeds) {
+        const feedKey =
+          feed === "Uncategorized" ? feed : normalizeFeedUrl(feed);
+        const matchingFeed =
+          feed === "Uncategorized"
+            ? null
+            : feeds.find((item) => normalizeFeedUrl(item.value) === feedKey);
+        const feedName =
+          feed === "Uncategorized"
+            ? feed
+            : matchingFeed?.display || `Missing feed: ${feed}`;
+
+        if (!groups.has(feedKey)) {
+          groups.set(feedKey, { feed: feedName, titles: new Set() });
+        }
+
+        groups.get(feedKey).titles.add(title);
+      }
+    }
+
+    return [...groups.values()]
+      .map(({ feed, titles }) => [
+        feed,
+        [...titles].sort((a, b) => a.localeCompare(b)),
+      ])
+      .sort(([a], [b]) => a.localeCompare(b));
+  }
+
+  function getWidgetContainer() {
+    let container = document.getElementById(WIDGET_ID);
+    if (container) return container;
+
+    container = document.createElement("div");
+    container.id = WIDGET_ID;
+    container.className =
+      "sidebar widget-area sidebar-widget-area homepage-widget";
+    const secondary = document.getElementById("secondary");
+    const secondaryBackground = secondary
+      ? window.getComputedStyle(secondary).backgroundColor
+      : "";
+    if (secondaryBackground && secondaryBackground !== "rgba(0, 0, 0, 0)") {
+      container.style.backgroundColor = secondaryBackground;
+    }
+    container.addEventListener("click", onMissingRuleClick);
+    const target =
+      document.getElementById("secondary") ||
+      document.querySelector(".secondary, .sidebar, #content");
+    const anchor = target?.closest(".table-responsive") || target;
+    if (anchor?.parentNode) {
+      anchor.insertAdjacentElement("afterend", container);
+    } else {
+      document.body.append(container);
+    }
+    return container;
+  }
+
+  function setMissingRuleButtonState(button, exists) {
+    button.dataset.exists = String(exists);
+
+    button.classList.toggle("is-added", exists);
+    button.classList.toggle("is-missing", !exists);
+
+    button.innerHTML = "<span>✕</span>";
+
+    button.setAttribute(
+      "aria-label",
+      exists
+        ? `Delete RSS rule for ${button.dataset.animeTitle}`
+        : `Restore RSS rule for ${button.dataset.animeTitle}`,
+    );
+
+    button.title = exists
+      ? "Delete this rule (you can undo this)"
+      : "Restore this RSS rule";
+  }
+
+  function renderMissingRuleWidget(rules, feeds) {
+    const entries = getScheduleEntries();
+    if (!entries.length) return;
+
+    const scheduleTitles = new Set(
+      entries.map(({ title }) => app.normalizeRuleName(title)),
+    );
+
+    const displayRules = { ...rules };
+
+    for (const [normalizedTitle, deleted] of state.deletedRules) {
+      if (
+        !Object.keys(displayRules).some(
+          (name) => app.normalizeRuleName(name) === normalizedTitle,
+        )
+      ) {
+        displayRules[deleted.title] = deleted.rule;
+      }
+    }
+
+    const feedGroups = getMissingRuleGroups(
+      displayRules,
+      feeds,
+      scheduleTitles,
+    );
+
+    const container = getWidgetContainer();
+
+    const heading =
+      container.querySelector("h2") || document.createElement("h2");
+
+    heading.textContent = "Remaining RSS Anime";
+
+    const note = document.createElement("p");
+    note.className = "sp-qbt-missing-rules-note";
+    note.textContent =
+      "Re-adding a rule uses the default RSS feed configured in the extension settings.";
+
+    const fragment = document.createDocumentFragment();
+
+    if (!feedGroups.length) {
+      const table = document.createElement("table");
+      const row = document.createElement("tr");
+      const cell = document.createElement("td");
+
+      cell.colSpan = 2;
+      cell.textContent =
+        "No RSS rules for this feed are missing from the current schedule.";
+
+      row.append(cell);
+      table.append(row);
+      fragment.append(table);
+    } else {
+      for (const [feed, titles] of feedGroups) {
+        const feedHeading = document.createElement("h2");
+        feedHeading.className = "sp-qbt-feed-heading";
+        feedHeading.textContent = feed;
+
+        fragment.append(feedHeading);
+
+        const table = document.createElement("table");
+        table.cellPadding = 0;
+        table.cellSpacing = 0;
+        table.border = 0;
+
+        const tableFragment = document.createDocumentFragment();
+
+        for (const title of titles) {
+          const row = document.createElement("tr");
+          row.className = "schedule-widget-item";
+
+          const cell = document.createElement("td");
+          cell.className = "schedule-widget-show";
+
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "sp-qbt-missing-rule-button";
+          button.dataset.animeTitle = title;
+          const normalizedTitle = app.normalizeRuleName(title);
+          const exists = !state.deletedRules.has(normalizedTitle);
+
+          setMissingRuleButtonState(button, exists);
+
+          const link = document.createElement("a");
+          link.textContent = title;
+          link.title = "Go to show";
+          link.href = "#";
+
+          const resolveArtwork = async () => {
+            if (link.dataset.artworkResolved === "true") return;
+
+            link.dataset.artworkResolved = "true";
+
+            const artwork = await app.resolveArtworkForTitle(title);
+
+            if (artwork.href !== "#") link.href = artwork.href;
+            if (artwork.imageUrl) {
+              link.dataset.previewImage = artwork.imageUrl;
+            }
+          };
+
+          link.addEventListener("mouseenter", resolveArtwork, {
+            once: true,
+          });
+
+          link.addEventListener("focus", resolveArtwork, {
+            once: true,
+          });
+
+          cell.append(button, link);
+          row.append(cell);
+          tableFragment.append(row);
+        }
+
+        table.append(tableFragment);
+        fragment.append(table);
+      }
+    }
+
+    container.replaceChildren(heading, note, fragment);
+  }
+
+  async function getRules(settings) {
+    const key = `${settings.url}\u0000${settings.username}\u0000${settings.password}`;
+    const cached = state.ruleCache.get(key);
+    if (cached?.expiresAt > Date.now()) return cached.result;
+    if (state.ruleRequests.has(key)) return state.ruleRequests.get(key);
+
+    const request = app.sendRuntimeMessage({ type: "GET_RULES", settings });
+    state.ruleRequests.set(key, request);
+    try {
+      const result = await request;
+      if (result?.ok && result.rules && typeof result.rules === "object") {
+        state.ruleCache.set(key, {
+          result,
+          expiresAt: Date.now() + RULE_CACHE_MS,
+        });
+      }
+      return result;
+    } finally {
+      state.ruleRequests.delete(key);
+    }
+  }
+
+  async function refreshRulesAndMissingList() {
+    const settings = await app.getSettings();
+    const buttons = document.querySelectorAll(`.${BUTTON_CLASS}`);
+    if (!settings.url || !settings.username || !settings.password) {
+      disableRuleButtons(
+        "Configure qBittorrent",
+        "Set up the qBittorrent connection in the extension popup.",
+      );
+      return;
+    }
+    if (!getScheduleEntries().length) return;
+
+    const result = await getRules(settings);
+    if (!result?.ok || !result.rules) {
+      disableRuleButtons(
+        "qBittorrent unavailable",
+        result?.error || "Configure qBittorrent in the extension popup.",
+      );
+      return;
+    }
+
+    state.knownRuleNames = new Set(
+      (result.names || Object.keys(result.rules)).map(app.normalizeRuleName),
+    );
+    buttons.forEach((button) => {
+      button.disabled = false;
+      setButtonState(button, button.dataset.animeTitle || "");
+    });
+    renderMissingRuleWidget(result.rules, result.feeds || []);
+  }
+
+  async function onRuleButtonClick(event) {
+    const button = event.currentTarget;
+    const title = button.dataset.animeTitle;
+    const exists = button.dataset.exists === "true";
+    button.disabled = true;
+    try {
+      const result = await app.sendRuntimeMessage({
+        type: exists ? "REMOVE_RULE" : "ADD_RULE",
+        title,
+        settings: await app.getSettings(),
+      });
       if (!result?.ok) throw new Error(result?.error || "Operation failed.");
 
       const normalizedTitle = app.normalizeRuleName(title);
@@ -240,8 +506,7 @@
         url: settings.url,
       };
 
-      // This page is already initializing its RSS widget. Do not trigger a
-      // second REFRESH_RULES request while the initial cleanup is running.
+      // This page is already loading its RSS widget; avoid a competing refresh.
       const connection = await app.sendRuntimeMessage({
         type: "TEST_CONNECTION",
         settings: connectionSettings,
