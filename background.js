@@ -36,23 +36,16 @@ async function handleMessage(message) {
       };
     }
     case "GET_RULES": {
-      const feedSnapshot = await client.getFeedSnapshot();
-      const rules = await client.getRules();
-      const cleanup = feedSnapshot.verified
-        ? await client.cleanupMissingFeedReferences(feedSnapshot.feeds, rules)
-        : { skipped: true, reason: "Could not verify the current RSS feed list.", changedRules: 0, removedReferences: 0 };
-
-      // Re-read rules so the UI receives the post-cleanup state.
-      const refreshedRules = cleanup.changedRules
-        ? await client.getRules()
-        : rules;
+      const [rules, feeds] = await Promise.all([
+        client.getRules(),
+        client.getFeeds(),
+      ]);
 
       return {
         ok: true,
-        rules: refreshedRules,
-        names: Object.keys(refreshedRules),
-        feeds: feedSnapshot.feeds,
-        cleanup,
+        rules,
+        names: Object.keys(rules),
+        feeds,
       };
     }
     case "ADD_RULE":
