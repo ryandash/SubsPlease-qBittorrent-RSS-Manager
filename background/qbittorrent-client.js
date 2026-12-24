@@ -147,7 +147,7 @@ export class QbittorrentClient {
     return Object.keys(await this.getRules());
   }
 
-  async getFeeds() {
+  async getFeedSnapshot() {
     for (const path of [
       "/api/v2/rss/items",
       "/api/v2/rss/folders",
@@ -162,13 +162,75 @@ export class QbittorrentClient {
           extractedFeeds: feeds,
           extractedCount: feeds.length,
         });
-        if (feeds.length) return feeds;
+        // Only a non-empty, successfully parsed feed list is safe to use for cleanup.
+        if (feeds.length) return { feeds, verified: true, endpoint: path };
       } catch (error) {
         console.warn("[SubsPlease RSS Debug] Feed endpoint failed", { endpoint: path, error: error?.message || String(error) });
       }
     }
-    console.warn("[SubsPlease RSS Debug] No feeds could be extracted from any qBittorrent RSS endpoint.");
-    return [];
+    console.warn("[SubsPlease RSS Debug] No verified non-empty feed list; automatic rule cleanup skipped.");
+    return { feeds: [], verified: false, endpoint: null };
+  }
+
+  async getFeeds() {
+    return (await this.getFeedSnapshot()).feeds;
+  }
+
+  async cleanupMissingFeedReferences(feeds, rules) {
+    if (!Array.isArray(feeds) || feeds.length === 0) {
+      return { skipped: true, reason: "No verified non-empty RSS feed list.", changedRules: 0, removedReferences: 0 };
+    }
+
+    const liveFeedRefs = new Set(
+      feeds.map((feed) => String(feed.value || "").trim()).filter(Boolean),
+    );
+    let changedRules = 0;
+    let removedReferences = 0;
+
+    for (const [ruleName, rawDefinition] of Object.entries(rules || {})) {
+      let definition = rawDefinition;
+      let wasString = typeof rawDefinition === "string";
+      if (wasString) {
+        try {
+          definition = JSON.parse(rawDefinition);
+        } catch {
+          console.warn("[SubsPlease RSS Debug] Skipping rule with invalid JSON definition.", { ruleName });
+          continue;
+        }
+      }
+
+      if (!definition || typeof definition !== "object" || !Array.isArray(definition.affectedFeeds)) {
+        continue;
+      }
+
+      const originalRefs = definition.affectedFeeds;
+      const remainingRefs = originalRefs.filter((ref) =>
+        liveFeedRefs.has(String(ref || "").trim()),
+      );
+      const removedCount = originalRefs.length - remainingRefs.length;
+      if (!removedCount) continue;
+
+      const updatedDefinition = { ...definition, affectedFeeds: remainingRefs };
+      const ruleDef = JSON.stringify(updatedDefinition);
+      const response = await this.request("/api/v2/rss/setRule", {
+        method: "POST",
+        body: new URLSearchParams({ ruleName, ruleDef }),
+      });
+      const text = (await response.text()).trim();
+      if (text && text !== "Ok.") {
+        throw new Error(`Could not clean obsolete feed references from "${ruleName}": ${text}`);
+      }
+
+      changedRules += 1;
+      removedReferences += removedCount;
+      console.info("[SubsPlease RSS Debug] Removed obsolete RSS feed references from rule.", {
+        ruleName,
+        removedReferences: originalRefs.filter((ref) => !liveFeedRefs.has(String(ref || "").trim())),
+        remainingReferences: remainingRefs,
+      });
+    }
+
+    return { skipped: false, changedRules, removedReferences };
   }
 
   async addRule(title, ruleDefinition = null) {
