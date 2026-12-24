@@ -186,11 +186,11 @@ export class QbittorrentClient {
     );
     let changedRules = 0;
     let removedReferences = 0;
+    const failedRules = [];
 
     for (const [ruleName, rawDefinition] of Object.entries(rules || {})) {
       let definition = rawDefinition;
-      let wasString = typeof rawDefinition === "string";
-      if (wasString) {
+      if (typeof rawDefinition === "string") {
         try {
           definition = JSON.parse(rawDefinition);
         } catch {
@@ -212,25 +212,33 @@ export class QbittorrentClient {
 
       const updatedDefinition = { ...definition, affectedFeeds: remainingRefs };
       const ruleDef = JSON.stringify(updatedDefinition);
-      const response = await this.request("/api/v2/rss/setRule", {
-        method: "POST",
-        body: new URLSearchParams({ ruleName, ruleDef }),
-      });
-      const text = (await response.text()).trim();
-      if (text && text !== "Ok.") {
-        throw new Error(`Could not clean obsolete feed references from "${ruleName}": ${text}`);
-      }
+      try {
+        const response = await this.request("/api/v2/rss/setRule", {
+          method: "POST",
+          body: new URLSearchParams({ ruleName, ruleDef }),
+        });
+        const text = (await response.text()).trim();
+        if (text && text !== "Ok.") {
+          throw new Error(text);
+        }
 
-      changedRules += 1;
-      removedReferences += removedCount;
-      console.info("[SubsPlease RSS Debug] Removed obsolete RSS feed references from rule.", {
-        ruleName,
-        removedReferences: originalRefs.filter((ref) => !liveFeedRefs.has(String(ref || "").trim())),
-        remainingReferences: remainingRefs,
-      });
+        changedRules += 1;
+        removedReferences += removedCount;
+        console.info("[SubsPlease RSS Debug] Removed obsolete RSS feed references from rule.", {
+          ruleName,
+          removedReferences: originalRefs.filter((ref) => !liveFeedRefs.has(String(ref || "").trim())),
+          remainingReferences: remainingRefs,
+        });
+      } catch (error) {
+        failedRules.push({ ruleName, error: error?.message || String(error) });
+        console.warn("[SubsPlease RSS Debug] Could not clean obsolete feed references from rule.", {
+          ruleName,
+          error: error?.message || String(error),
+        });
+      }
     }
 
-    return { skipped: false, changedRules, removedReferences };
+    return { skipped: false, changedRules, removedReferences, failedRules };
   }
 
   async addRule(title, ruleDefinition = null) {
