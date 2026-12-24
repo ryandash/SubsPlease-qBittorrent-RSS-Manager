@@ -158,60 +158,6 @@ export class QbittorrentClient {
     return (await this.getFeedSnapshot()).feeds;
   }
 
-  async cleanupMissingFeedReferences(feeds, rules) {
-    if (!Array.isArray(feeds) || feeds.length === 0) {
-      return { skipped: true, reason: "No verified non-empty RSS feed list.", changedRules: 0, removedReferences: 0 };
-    }
-
-    const liveFeedRefs = new Set(
-      feeds.map((feed) => String(feed.value || "").trim()).filter(Boolean),
-    );
-    let changedRules = 0;
-    let removedReferences = 0;
-    const failedRules = [];
-
-    for (const [ruleName, rawDefinition] of Object.entries(rules || {})) {
-      let definition = rawDefinition;
-      if (typeof rawDefinition === "string") {
-        try {
-          definition = JSON.parse(rawDefinition);
-        } catch {
-          continue;
-        }
-      }
-
-      if (!definition || typeof definition !== "object" || !Array.isArray(definition.affectedFeeds)) {
-        continue;
-      }
-
-      const originalRefs = definition.affectedFeeds;
-      const remainingRefs = originalRefs.filter((ref) =>
-        liveFeedRefs.has(String(ref || "").trim()),
-      );
-      const removedCount = originalRefs.length - remainingRefs.length;
-      if (!removedCount) continue;
-
-      const updatedDefinition = { ...definition, affectedFeeds: remainingRefs };
-      const ruleDef = JSON.stringify(updatedDefinition);
-      try {
-        const response = await this.request("/api/v2/rss/setRule", {
-          method: "POST",
-          body: new URLSearchParams({ ruleName, ruleDef }),
-        });
-        const text = (await response.text()).trim();
-        if (text && text !== "Ok.") {
-          throw new Error(text);
-        }
-
-        changedRules += 1;
-        removedReferences += removedCount;
-      } catch (error) {
-        failedRules.push({ ruleName, error: error?.message || String(error) });
-      }
-    }
-
-    return { skipped: false, changedRules, removedReferences, failedRules };
-  }
 
   async addRule(title, ruleDefinition = null) {
     const ruleName = String(title || "").trim();
