@@ -6,6 +6,10 @@
   const WIDGET_ID = "sp-qbt-missing-rules-widget";
   const SCHEDULE_LINK_SELECTOR = "#full-schedule-table td.all-schedule-show a";
   const RULE_CACHE_MS = 15_000;
+  const DEBUG_RSS = true;
+  const debugRss = (...args) => {
+    if (DEBUG_RSS) console.debug("[SubsPlease RSS Debug]", ...args);
+  };
   const state = {
     initialized: false,
     knownRuleNames: new Set(),
@@ -125,6 +129,8 @@
         ),
       ];
 
+      debugRss("Rule feed references", { ruleName, rawAffectedFeeds: rule?.affectedFeeds, normalizedReferences: matchingFeeds });
+
       if (!matchingFeeds.length) {
         matchingFeeds.push("Uncategorized");
       }
@@ -146,6 +152,13 @@
           feed === "Uncategorized"
             ? feed
             : matchingFeed?.display || `Missing feed: ${feed}`;
+
+        debugRss("Feed reference match", {
+          ruleName, reference: feed, normalizedReference: feedKey,
+          matched: Boolean(matchingFeed), matchedFeed: matchingFeed || null,
+          availableFeedReferences: feeds.map((item) => ({ display: item.display, value: item.value, normalizedValue: normalizeFeedUrl(item.value) })),
+          displayedAs: feedName,
+        });
 
         if (!groups.has(feedKey)) {
           groups.set(feedKey, {
@@ -233,6 +246,8 @@
         displayRules[deleted.title] = deleted.rule;
       }
     }
+
+    debugRss("Rendering Remaining RSS Anime", { ruleCount: Object.keys(displayRules).length, feedCount: feeds.length, feeds });
 
     const feedGroups = getMissingRuleGroups(
       displayRules,
@@ -339,7 +354,11 @@
   async function getRules(settings) {
     const key = `${settings.url}\u0000${settings.username}\u0000${settings.password}`;
     const cached = state.ruleCache.get(key);
-    if (cached?.expiresAt > Date.now()) return cached.result;
+    if (cached?.expiresAt > Date.now()) {
+      debugRss("Using cached GET_RULES response", { cacheExpiresInMs: cached.expiresAt - Date.now(), ruleCount: Object.keys(cached.result.rules || {}).length, feeds: cached.result.feeds || [] });
+      return cached.result;
+    }
+    debugRss("Requesting fresh GET_RULES response from background/qBittorrent.");
     if (state.ruleRequests.has(key)) return state.ruleRequests.get(key);
 
     const request = app.sendRuntimeMessage({ type: "GET_RULES", settings });
@@ -347,6 +366,15 @@
     try {
       const result = await request;
       if (result?.ok && result.rules && typeof result.rules === "object") {
+        debugRss("GET_RULES response received", {
+          ruleCount: Object.keys(result.rules).length,
+          rules: Object.entries(result.rules).map(([name, value]) => {
+            let parsed = value;
+            if (typeof parsed === "string") { try { parsed = JSON.parse(parsed); } catch {} }
+            return { name, affectedFeeds: parsed?.affectedFeeds };
+          }),
+          feeds: result.feeds || [],
+        });
         state.ruleCache.set(key, {
           result,
           expiresAt: Date.now() + RULE_CACHE_MS,
