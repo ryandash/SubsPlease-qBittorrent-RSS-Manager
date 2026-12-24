@@ -85,7 +85,7 @@
     return matchingFeed?.display || feed;
   }
 
-  function getMissingRuleGroups(rules, feeds, scheduleTitles = []) {
+  function getMissingRuleGroups(rules, feeds, scheduleTitles = new Set()) {
     const groups = new Map();
 
     for (const [ruleName, rawRule] of Object.entries(rules || {})) {
@@ -111,7 +111,6 @@
       });
 
       const isDeleted = state.deletedRules.has(app.normalizeRuleName(title));
-
       const affectedFeeds = isDeleted
         ? ["Uncategorized"]
         : Array.isArray(rule?.affectedFeeds)
@@ -131,21 +130,38 @@
       }
 
       for (const feed of matchingFeeds) {
-        const feedName =
-          feed === "Uncategorized" ? feed : getFeedDisplayName(feed, feeds);
+        // Group by the underlying feed reference, not its display label.
+        // Different feeds can share a label, especially after a feed is replaced.
+        const feedKey =
+          feed === "Uncategorized" ? feed : normalizeFeedUrl(feed);
 
-        if (!groups.has(feedName)) {
-          groups.set(feedName, []);
+        const matchingFeed =
+          feed === "Uncategorized"
+            ? null
+            : feeds.find(
+                (item) => normalizeFeedUrl(item.value) === feedKey,
+              );
+
+        const feedName =
+          feed === "Uncategorized"
+            ? feed
+            : matchingFeed?.display || `Missing feed: ${feed}`;
+
+        if (!groups.has(feedKey)) {
+          groups.set(feedKey, {
+            feed: feedName,
+            titles: new Set(),
+          });
         }
 
-        groups.get(feedName).push(title);
+        groups.get(feedKey).titles.add(title);
       }
     }
 
-    return [...groups.entries()]
-      .map(([feed, titles]) => [
+    return [...groups.values()]
+      .map(({ feed, titles }) => [
         feed,
-        titles.sort((a, b) => a.localeCompare(b)),
+        [...titles].sort((a, b) => a.localeCompare(b)),
       ])
       .sort(([a], [b]) => a.localeCompare(b));
   }
