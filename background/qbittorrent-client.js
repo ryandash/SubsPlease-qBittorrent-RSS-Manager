@@ -138,19 +138,26 @@ export class QbittorrentClient {
     return Object.keys(await this.getRules());
   }
 
-  async getFeeds() {
+  async getFeedSnapshot() {
     for (const path of [
       "/api/v2/rss/items",
       "/api/v2/rss/folders",
       "/api/v2/rss/feeds",
     ]) {
       try {
-        const feeds = feedEntries(await (await this.request(path)).json());
-        if (feeds.length) return feeds;
+        const payload = await (await this.request(path)).json();
+        const feeds = feedEntries(payload);
+        // Only a non-empty, successfully parsed feed list is safe to use for cleanup.
+        if (feeds.length) return { feeds, verified: true, endpoint: path };
       } catch {}
     }
-    return [];
+    return { feeds: [], verified: false, endpoint: null };
   }
+
+  async getFeeds() {
+    return (await this.getFeedSnapshot()).feeds;
+  }
+
 
   async addRule(title, ruleDefinition = null) {
     const ruleName = String(title || "").trim();

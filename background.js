@@ -22,7 +22,9 @@ async function handleMessage(message) {
       return {
         ok: true,
         version,
-        pageRefreshed: await refreshScheduleTabs(),
+        pageRefreshed: message?.refreshTabs === false
+          ? false
+          : await refreshScheduleTabs(),
       };
     }
     case "GET_FEEDS": {

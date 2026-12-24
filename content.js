@@ -75,17 +75,7 @@
       .toLowerCase();
   }
 
-  function getFeedDisplayName(feed, feeds = []) {
-    const normalized = normalizeFeedUrl(feed);
-
-    const matchingFeed = feeds.find(
-      (item) => normalizeFeedUrl(item.value) === normalized,
-    );
-
-    return matchingFeed?.display || feed;
-  }
-
-  function getMissingRuleGroups(rules, feeds, scheduleTitles = []) {
+  function getMissingRuleGroups(rules, feeds, scheduleTitles = new Set()) {
     const groups = new Map();
 
     for (const [ruleName, rawRule] of Object.entries(rules || {})) {
@@ -111,41 +101,49 @@
       });
 
       const isDeleted = state.deletedRules.has(app.normalizeRuleName(title));
-
       const affectedFeeds = isDeleted
         ? ["Uncategorized"]
         : Array.isArray(rule?.affectedFeeds)
           ? rule.affectedFeeds
           : [rule?.affectedFeeds].filter(Boolean);
 
-      const matchingFeeds = [
-        ...new Set(
-          affectedFeeds
-            .map((feed) => String(feed || "").trim())
-            .filter(Boolean),
-        ),
-      ];
+      const liveFeeds = Array.isArray(feeds) ? feeds : [];
+      const matchingFeeds = isDeleted || !affectedFeeds.length
+        ? ["Uncategorized"]
+        : [
+            ...new Set(
+              affectedFeeds
+                .map((feed) => String(feed || "").trim())
+                .filter(Boolean)
+                .filter((feed) =>
+                  liveFeeds.some(
+                    (item) => normalizeFeedUrl(item.value) === normalizeFeedUrl(feed),
+                  ),
+                ),
+            ),
+          ];
 
-      if (!matchingFeeds.length) {
-        matchingFeeds.push("Uncategorized");
-      }
-
+      // Ignore stale affectedFeeds references instead of displaying them as missing feeds.
+      if (!matchingFeeds.length) continue;
       for (const feed of matchingFeeds) {
-        const feedName =
-          feed === "Uncategorized" ? feed : getFeedDisplayName(feed, feeds);
+        const feedKey = normalizeFeedUrl(feed);
+        const matchingFeed = liveFeeds.find(
+          (item) => normalizeFeedUrl(item.value) === feedKey,
+        );
+        const feedName = matchingFeed?.display || feed;
 
-        if (!groups.has(feedName)) {
-          groups.set(feedName, []);
+        if (!groups.has(feedKey)) {
+          groups.set(feedKey, { feed: feedName, titles: new Set() });
         }
 
-        groups.get(feedName).push(title);
+        groups.get(feedKey).titles.add(title);
       }
     }
 
-    return [...groups.entries()]
-      .map(([feed, titles]) => [
+    return [...groups.values()]
+      .map(({ feed, titles }) => [
         feed,
-        titles.sort((a, b) => a.localeCompare(b)),
+        [...titles].sort((a, b) => a.localeCompare(b)),
       ])
       .sort(([a], [b]) => a.localeCompare(b));
   }
@@ -509,9 +507,11 @@
         url: settings.url,
       };
 
+      // This page is already loading its RSS widget; avoid a competing refresh.
       const connection = await app.sendRuntimeMessage({
         type: "TEST_CONNECTION",
         settings: connectionSettings,
+        refreshTabs: false,
       });
 
       if (!connection?.ok) {
