@@ -108,25 +108,23 @@
           : [rule?.affectedFeeds].filter(Boolean);
 
       const liveFeeds = Array.isArray(feeds) ? feeds : [];
-      const matchingFeeds = [
-        ...new Set(
-          affectedFeeds
-            .map((feed) => String(feed || "").trim())
-            .filter(Boolean)
-            .map((feed) => ({
-              value: feed,
-              key: normalizeFeedUrl(feed),
-            }))
-            .filter(({ key }) =>
-              liveFeeds.some((item) => normalizeFeedUrl(item.value) === key),
-            )
-            .map(({ value }) => value),
-        ),
-      ];
+      const matchingFeeds = isDeleted || !affectedFeeds.length
+        ? ["Uncategorized"]
+        : [
+            ...new Set(
+              affectedFeeds
+                .map((feed) => String(feed || "").trim())
+                .filter(Boolean)
+                .filter((feed) =>
+                  liveFeeds.some(
+                    (item) => normalizeFeedUrl(item.value) === normalizeFeedUrl(feed),
+                  ),
+                ),
+            ),
+          ];
 
       // Ignore stale affectedFeeds references instead of displaying them as missing feeds.
       if (!matchingFeeds.length) continue;
-
       for (const feed of matchingFeeds) {
         const feedKey = normalizeFeedUrl(feed);
         const matchingFeed = liveFeeds.find(
