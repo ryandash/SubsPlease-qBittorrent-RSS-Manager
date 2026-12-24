@@ -131,16 +131,7 @@ export class QbittorrentClient {
 
   async getRules() {
     const rules = await (await this.request("/api/v2/rss/rules")).json();
-    const normalizedRules = rules && typeof rules === "object" ? rules : {};
-    console.debug("[SubsPlease RSS Debug] qBittorrent RSS rules response", {
-      count: Object.keys(normalizedRules).length,
-      rules: Object.entries(normalizedRules).map(([name, value]) => {
-        let parsed = value;
-        if (typeof parsed === "string") { try { parsed = JSON.parse(parsed); } catch {} }
-        return { name, affectedFeeds: parsed?.affectedFeeds, rule: parsed };
-      }),
-    });
-    return normalizedRules;
+    return rules && typeof rules === "object" ? rules : {};
   }
 
   async getRuleNames() {
@@ -156,19 +147,10 @@ export class QbittorrentClient {
       try {
         const payload = await (await this.request(path)).json();
         const feeds = feedEntries(payload);
-        console.debug("[SubsPlease RSS Debug] qBittorrent feed endpoint", {
-          endpoint: path,
-          topLevelKeys: payload && typeof payload === "object" ? Object.keys(payload) : [],
-          extractedFeeds: feeds,
-          extractedCount: feeds.length,
-        });
         // Only a non-empty, successfully parsed feed list is safe to use for cleanup.
         if (feeds.length) return { feeds, verified: true, endpoint: path };
-      } catch (error) {
-        console.warn("[SubsPlease RSS Debug] Feed endpoint failed", { endpoint: path, error: error?.message || String(error) });
-      }
+      } catch {}
     }
-    console.warn("[SubsPlease RSS Debug] No verified non-empty feed list; automatic rule cleanup skipped.");
     return { feeds: [], verified: false, endpoint: null };
   }
 
@@ -194,7 +176,6 @@ export class QbittorrentClient {
         try {
           definition = JSON.parse(rawDefinition);
         } catch {
-          console.warn("[SubsPlease RSS Debug] Skipping rule with invalid JSON definition.", { ruleName });
           continue;
         }
       }
@@ -224,17 +205,8 @@ export class QbittorrentClient {
 
         changedRules += 1;
         removedReferences += removedCount;
-        console.info("[SubsPlease RSS Debug] Removed obsolete RSS feed references from rule.", {
-          ruleName,
-          removedReferences: originalRefs.filter((ref) => !liveFeedRefs.has(String(ref || "").trim())),
-          remainingReferences: remainingRefs,
-        });
       } catch (error) {
         failedRules.push({ ruleName, error: error?.message || String(error) });
-        console.warn("[SubsPlease RSS Debug] Could not clean obsolete feed references from rule.", {
-          ruleName,
-          error: error?.message || String(error),
-        });
       }
     }
 
